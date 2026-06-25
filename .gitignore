@@ -1,0 +1,4 @@
+caltrain-menubar
+*.o
+*.dSYM/
+.DS_Store

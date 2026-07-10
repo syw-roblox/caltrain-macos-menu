@@ -2,12 +2,6 @@
 
 A lightweight macOS menu bar app showing the next Caltrain departure from your station.
 
-- Displays next train time with color-coded pill (red = Bullet, teal = Limited)
-- Click the time to toggle between northbound (↑) and southbound (↓)
-- Click the station name to switch stations via dropdown
-- Uses real-time data from the active trains API to account for delays
-- Remembers your station selection across restarts
-- Automatically kills previous instances on launch
 
 ## Requirements
 
@@ -19,17 +13,19 @@ A lightweight macOS menu bar app showing the next Caltrain departure from your s
 ```bash
 git clone https://github.com/syw-roblox/caltrain-macos-menu.git
 cd caltrain-macos-menu
-bash build.sh
-./caltrain-menubar &
+bash install.sh
 ```
 
-## Install (start on login)
+## Install
 
 ```bash
 bash install.sh
 ```
 
-This compiles the binary, copies it to `~/.local/bin/`, and optionally creates a LaunchAgent so it starts automatically on login.
+This builds the binary (only if needed), copies it to `~/.local/bin/`, starts it, and optionally creates a LaunchAgent so it starts on login.
+
+- `./install.sh --rebuild` forces a fresh build.
+- `./install.sh --uninstall` stops the app and removes the binary and LaunchAgent.
 
 ## Usage
 

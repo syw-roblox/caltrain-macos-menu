@@ -6,8 +6,24 @@ cd "$(dirname "$0")"
 INSTALL_DIR="$HOME/.local/bin"
 PLIST="$HOME/Library/LaunchAgents/com.caltrain.menubar.plist"
 
-echo "Building..."
-swiftc -framework AppKit -O main.swift -o caltrain-menubar
+if [[ "${1:-}" == "--uninstall" ]]; then
+  launchctl unload "$PLIST" 2>/dev/null || true
+  pkill -f "$INSTALL_DIR/caltrain-menubar" 2>/dev/null || true
+  rm -f "$INSTALL_DIR/caltrain-menubar" "$PLIST"
+  echo "Uninstalled."
+  exit 0
+fi
+
+if [[ "${1:-}" == "--rebuild" ]]; then
+  rm -f caltrain-menubar
+fi
+
+if [[ -x caltrain-menubar && caltrain-menubar -nt main.swift ]]; then
+  echo "Already built (pass --rebuild to force)."
+else
+  echo "Building..."
+  swiftc -framework AppKit -O main.swift -o caltrain-menubar
+fi
 
 echo "Installing to $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR"
@@ -38,6 +54,9 @@ EOF
   echo "To start now: launchctl load $PLIST"
 fi
 
+echo "Starting..."
+"$INSTALL_DIR/caltrain-menubar" &
+disown
+
 echo ""
-echo "Done! Run with: $INSTALL_DIR/caltrain-menubar &"
-echo "Uninstall: rm $INSTALL_DIR/caltrain-menubar $PLIST 2>/dev/null"
+echo "Done! Uninstall with: ./install.sh --uninstall"

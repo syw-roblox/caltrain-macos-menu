@@ -53,6 +53,7 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.isVisible = true
         if let button = statusItem.button {
             button.title = "↑ ..."
             button.action = #selector(toggleDirection)
@@ -60,8 +61,12 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         }
 
         stationItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        stationItem.isVisible = true
         stationItem.button?.title = selectedStation
         buildStationMenu()
+
+        // Render immediately so the items show even before any network response.
+        updateDisplay()
 
         fetchSchedule()
         fetchActiveTrains()

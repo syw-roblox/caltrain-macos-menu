@@ -33,6 +33,11 @@ private struct StationDeparture {
     let isNorthbound: Bool
 }
 
+private struct ScheduleColumn {
+    let incoming: [NSAttributedString]
+    let departed: [NSAttributedString]
+}
+
 class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem!
     private var stationItem: NSStatusItem!
@@ -151,13 +156,13 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         let menu = NSMenu(title: station)
         menu.autoenablesItems = false
 
-        let departures = stationDepartures(for: station, now: Date())
-        let incoming = departures.filter { $0.departureDate >= Date() }.prefix(8)
-        let departed = departures.filter { $0.departureDate < Date() }.reversed().prefix(5)
-
-        addScheduleSection(title: "Incoming", departures: Array(incoming), to: menu)
-        menu.addItem(NSMenuItem.separator())
-        addScheduleSection(title: "Departed", departures: Array(departed), to: menu)
+        let now = Date()
+        let departures = stationDepartures(for: station, now: now)
+        let northbound = scheduleColumn(from: departures.filter(\.isNorthbound), now: now)
+        let southbound = scheduleColumn(from: departures.filter { !$0.isNorthbound }, now: now)
+        let scheduleItem = NSMenuItem()
+        scheduleItem.view = ScheduleColumnsView(northbound: northbound, southbound: southbound)
+        menu.addItem(scheduleItem)
         menu.addItem(NSMenuItem.separator())
         menu.addItem(stationActionItem(title: "Use This Station", action: #selector(selectStation(_:)), station: station, image: nil, checked: station == selectedStation))
         menu.addItem(stationActionItem(title: "Set as Home", action: #selector(setHomeStation(_:)), station: station, image: symbolImage(homeSymbol), checked: station == homeStation))
@@ -175,39 +180,28 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         return item
     }
 
-    private func addScheduleSection(title: String, departures: [StationDeparture], to menu: NSMenu) {
-        let heading = NSMenuItem(title: title, action: nil, keyEquivalent: "")
-        heading.isEnabled = false
-        menu.addItem(heading)
-
-        if departures.isEmpty {
-            let empty = NSMenuItem(title: "No scheduled trains", action: nil, keyEquivalent: "")
-            empty.isEnabled = false
-            empty.indentationLevel = 1
-            menu.addItem(empty)
-            return
-        }
-
-        for departure in departures {
-            let item = NSMenuItem(title: "", action: nil, keyEquivalent: "")
-            item.attributedTitle = scheduleTitle(for: departure)
-            item.indentationLevel = 1
-            item.isEnabled = true
-            menu.addItem(item)
-        }
+    private func scheduleColumn(from departures: [StationDeparture], now: Date) -> ScheduleColumn {
+        let incoming = departures.filter { $0.departureDate >= now }.prefix(6).map(scheduleTitle)
+        let departed = departures.filter { $0.departureDate < now }.reversed().prefix(4).map(scheduleTitle)
+        return ScheduleColumn(
+            incoming: incoming.isEmpty ? [emptyScheduleTitle()] : incoming,
+            departed: departed.isEmpty ? [emptyScheduleTitle()] : departed
+        )
     }
 
     private func scheduleTitle(for departure: StationDeparture) -> NSAttributedString {
         let timeFormatter = DateFormatter()
         timeFormatter.dateFormat = "h:mm a"
-        let arrow = departure.isNorthbound ? "↑" : "↓"
         let type = displayName(forTrainType: departure.train.type)
         let delay = max(0, Int(departure.departureDate.timeIntervalSince(departure.scheduledDate) / 60.0))
         let delayText = delay > 0 ? "  +\(delay) min" : ""
-        let title = "\(arrow)  \(timeFormatter.string(from: departure.departureDate))  \(departure.train.number)  \(type)\(delayText)"
+        let title = "\(timeFormatter.string(from: departure.departureDate))  \(departure.train.number)  \(type)\(delayText)"
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineBreakMode = .byTruncatingTail
         let attributed = NSMutableAttributedString(string: title, attributes: [
-            .font: NSFont.menuFont(ofSize: 0),
+            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
             .foregroundColor: NSColor.labelColor,
+            .paragraphStyle: paragraph,
         ])
 
         if let color = color(forTrainType: departure.train.type), let range = title.range(of: type) {
@@ -217,6 +211,13 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
             ], range: NSRange(range, in: title))
         }
         return attributed
+    }
+
+    private func emptyScheduleTitle() -> NSAttributedString {
+        NSAttributedString(string: "No scheduled trains", attributes: [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
     }
 
     private func stationDepartures(for station: String, now: Date) -> [StationDeparture] {
@@ -256,54 +257,11 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         buildStationMenu()
     }
 
-    private func textWidth(_ s: String) -> CGFloat {
-        (s as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
-    }
-
     private func symbolImage(_ name: String) -> NSImage? {
         let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
         let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
         image?.isTemplate = true
         return image
-    }
-
-    // A single menu item holding a height-capped, scrollable list of every station.
-    // Standard submenus would grow to the full station count; this keeps the picker compact.
-    private func makeStationPicker(current: String?, onSelect: @escaping (Int) -> Void) -> NSMenuItem {
-        let maxVisibleRows = 12
-        let contentWidth = ceil(stations.map(textWidth).max() ?? 160) + MenuRowView.leftInset + MenuRowView.trailingInset
-        let scrollerWidth = NSScroller.scrollerWidth(for: NSControl.ControlSize.mini, scrollerStyle: NSScroller.Style.legacy)
-
-        let contentHeight = CGFloat(stations.count) * MenuRowView.rowHeight
-        let visibleHeight = min(contentHeight, CGFloat(maxVisibleRows) * MenuRowView.rowHeight)
-
-        let hoverCoordinator = MenuHoverCoordinator()
-        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: contentWidth + scrollerWidth, height: visibleHeight))
-        scrollView.scrollerStyle = NSScroller.Style.legacy
-        scrollView.hasVerticalScroller = true
-        scrollView.autohidesScrollers = false
-        scrollView.drawsBackground = false
-        scrollView.verticalScroller?.controlSize = NSControl.ControlSize.mini
-        if let scroller = scrollView.verticalScroller {
-            let thinScroller = MenuScroller(frame: scroller.frame)
-            thinScroller.controlSize = NSControl.ControlSize.mini
-            thinScroller.hoverCoordinator = hoverCoordinator
-            scrollView.verticalScroller = thinScroller
-        }
-
-        let docView = FlippedView(frame: NSRect(x: 0, y: 0, width: contentWidth, height: contentHeight))
-        for (index, station) in stations.enumerated() {
-            let row = MenuRowView(text: station, checked: station == current, trailing: nil, width: contentWidth, hoverCoordinator: hoverCoordinator) {
-                onSelect(index)
-            }
-            row.frame = NSRect(x: 0, y: CGFloat(index) * MenuRowView.rowHeight, width: contentWidth, height: MenuRowView.rowHeight)
-            docView.addSubview(row)
-        }
-        scrollView.documentView = docView
-
-        let item = NSMenuItem()
-        item.view = scrollView
-        return item
     }
 
     private func switchToStation(_ station: String) {
@@ -541,144 +499,110 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     }
 }
 
-// Top-left origin so station rows lay out top to bottom.
-final class FlippedView: NSView {
+private final class ScheduleColumnsView: NSView {
+    private static let horizontalPadding: CGFloat = 14
+    private static let verticalPadding: CGFloat = 8
+    private static let columnGap: CGFloat = 18
+    private static let headerHeight: CGFloat = 26
+    private static let sectionHeight: CGFloat = 20
+    private static let rowHeight: CGFloat = 20
+    private static let sectionGap: CGFloat = 6
+
+    private let northbound: ScheduleColumn
+    private let southbound: ScheduleColumn
+    private let northboundWidth: CGFloat
+    private let southboundWidth: CGFloat
+
     override var isFlipped: Bool { true }
-}
 
-final class MenuHoverCoordinator {
-    weak var hoveredRow: MenuRowView?
-    private(set) var isSuspended = false
+    init(northbound: ScheduleColumn, southbound: ScheduleColumn) {
+        self.northbound = northbound
+        self.southbound = southbound
+        northboundWidth = ScheduleColumnsView.columnWidth(title: "Northbound ↑", column: northbound)
+        southboundWidth = ScheduleColumnsView.columnWidth(title: "Southbound ↓", column: southbound)
 
-    func enter(_ row: MenuRowView) {
-        guard !isSuspended else { return }
-        if hoveredRow !== row {
-            hoveredRow?.setHovering(false)
-            hoveredRow = row
-        }
-        row.setHovering(true)
-    }
-
-    func exit(_ row: MenuRowView) {
-        guard hoveredRow === row else { return }
-        row.setHovering(false)
-        hoveredRow = nil
-    }
-
-    func suspend() {
-        isSuspended = true
-        hoveredRow?.setHovering(false)
-        hoveredRow = nil
-    }
-
-    func resume() {
-        isSuspended = false
-    }
-}
-
-final class MenuScroller: NSScroller {
-    weak var hoverCoordinator: MenuHoverCoordinator?
-
-    override func mouseDown(with event: NSEvent) {
-        hoverCoordinator?.suspend()
-        super.mouseDown(with: event)
-        hoverCoordinator?.resume()
-    }
-}
-
-// Custom menu row: padded checkmark on the left, station text, optional icon on the far right.
-// Native NSMenuItem can only place its image on the left and won't re-tint an attributed-title
-// icon on highlight, so the row is drawn by hand to right-align the icon and tint it on hover.
-final class MenuRowView: NSView {
-    static let rowHeight: CGFloat = 22
-    static let leftPad: CGFloat = 14
-    static let checkColumn: CGFloat = 16
-    static let iconSize: CGFloat = 13
-    static let iconGap: CGFloat = 18
-    static let rightPad: CGFloat = 12
-    static var leftInset: CGFloat { leftPad + checkColumn }
-    static var trailingInset: CGFloat { iconGap + iconSize + rightPad }
-
-    private let text: String
-    private let checked: Bool
-    private let trailing: NSImage?
-    private let onClick: () -> Void
-    private let hoverCoordinator: MenuHoverCoordinator
-    private var hovering = false
-    private var tracking: NSTrackingArea?
-
-    init(text: String, checked: Bool, trailing: NSImage?, width: CGFloat, hoverCoordinator: MenuHoverCoordinator, onClick: @escaping () -> Void) {
-        self.text = text
-        self.checked = checked
-        self.trailing = trailing
-        self.hoverCoordinator = hoverCoordinator
-        self.onClick = onClick
-        super.init(frame: NSRect(x: 0, y: 0, width: width, height: MenuRowView.rowHeight))
+        let incomingCount = max(northbound.incoming.count, southbound.incoming.count)
+        let departedCount = max(northbound.departed.count, southbound.departed.count)
+        let width = ScheduleColumnsView.horizontalPadding * 2 + northboundWidth + ScheduleColumnsView.columnGap + southboundWidth
+        let height = ScheduleColumnsView.verticalPadding * 2
+            + ScheduleColumnsView.headerHeight
+            + ScheduleColumnsView.sectionHeight * 2
+            + ScheduleColumnsView.rowHeight * CGFloat(incomingCount + departedCount)
+            + ScheduleColumnsView.sectionGap
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height))
     }
 
     required init?(coder: NSCoder) { fatalError("not implemented") }
 
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking = tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    override func mouseEntered(with event: NSEvent) { hoverCoordinator.enter(self) }
-    override func mouseExited(with event: NSEvent) { hoverCoordinator.exit(self) }
-    override func mouseUp(with event: NSEvent) {
-        let point = convert(event.locationInWindow, from: nil)
-        if bounds.contains(point), !hoverCoordinator.isSuspended { onClick() }
-    }
-
-    func setHovering(_ hovering: Bool) {
-        guard self.hovering != hovering else { return }
-        self.hovering = hovering
-        needsDisplay = true
-    }
-
     override func draw(_ dirtyRect: NSRect) {
-        let font = NSFont.menuFont(ofSize: 0)
-        let fg: NSColor = hovering ? .selectedMenuItemTextColor : .labelColor
+        let leftX = Self.horizontalPadding
+        let rightX = leftX + northboundWidth + Self.columnGap
+        var y = Self.verticalPadding
 
-        if hovering {
-            let highlight = bounds.insetBy(dx: 4, dy: 0)
-            NSColor.selectedContentBackgroundColor.setFill()
-            NSBezierPath(roundedRect: highlight, xRadius: 4, yRadius: 4).fill()
-        }
+        drawHeading("Northbound ↑", x: leftX, y: y, width: northboundWidth)
+        drawHeading("Southbound ↓", x: rightX, y: y, width: southboundWidth)
+        y += Self.headerHeight
 
-        let midY = bounds.height / 2
-        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: fg]
+        drawSection("Incoming", x: leftX, y: y, width: northboundWidth)
+        drawSection("Incoming", x: rightX, y: y, width: southboundWidth)
+        y += Self.sectionHeight
+        y = drawRows(northbound.incoming, southbound.incoming, y: y, leftX: leftX, rightX: rightX)
+        y += Self.sectionGap
 
-        if checked {
-            let check = "✓" as NSString
-            let size = check.size(withAttributes: attrs)
-            check.draw(at: NSPoint(x: MenuRowView.leftPad, y: midY - size.height / 2), withAttributes: attrs)
-        }
+        drawSection("Departed", x: leftX, y: y, width: northboundWidth)
+        drawSection("Departed", x: rightX, y: y, width: southboundWidth)
+        y += Self.sectionHeight
+        _ = drawRows(northbound.departed, southbound.departed, y: y, leftX: leftX, rightX: rightX)
 
-        let title = text as NSString
-        let size = title.size(withAttributes: attrs)
-        title.draw(at: NSPoint(x: MenuRowView.leftInset, y: midY - size.height / 2), withAttributes: attrs)
-
-        if let icon = trailing {
-            let rect = NSRect(x: bounds.width - MenuRowView.rightPad - MenuRowView.iconSize,
-                              y: midY - MenuRowView.iconSize / 2,
-                              width: MenuRowView.iconSize, height: MenuRowView.iconSize)
-            tinted(icon, fg).draw(in: rect)
-        }
+        let dividerX = leftX + northboundWidth + Self.columnGap / 2
+        NSColor.separatorColor.setStroke()
+        let divider = NSBezierPath()
+        divider.move(to: NSPoint(x: dividerX, y: Self.verticalPadding))
+        divider.line(to: NSPoint(x: dividerX, y: bounds.height - Self.verticalPadding))
+        divider.lineWidth = 1
+        divider.stroke()
     }
 
-    // Fill the glyph with the row's text color so it matches the label and inverts on hover.
-    private func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
-        let out = NSImage(size: image.size, flipped: false) { rect in
-            image.draw(in: rect)
-            color.set()
-            rect.fill(using: .sourceAtop)
-            return true
+    private func drawRows(_ left: [NSAttributedString], _ right: [NSAttributedString], y: CGFloat, leftX: CGFloat, rightX: CGFloat) -> CGFloat {
+        let count = max(left.count, right.count)
+        for index in 0..<count {
+            if index < left.count {
+                draw(left[index], x: leftX, y: y + CGFloat(index) * Self.rowHeight, width: northboundWidth, height: Self.rowHeight)
+            }
+            if index < right.count {
+                draw(right[index], x: rightX, y: y + CGFloat(index) * Self.rowHeight, width: southboundWidth, height: Self.rowHeight)
+            }
         }
-        return out
+        return y + CGFloat(count) * Self.rowHeight
+    }
+
+    private func drawHeading(_ title: String, x: CGFloat, y: CGFloat, width: CGFloat) {
+        let text = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.labelColor,
+        ])
+        draw(text, x: x, y: y, width: width, height: Self.headerHeight)
+    }
+
+    private func drawSection(_ title: String, x: CGFloat, y: CGFloat, width: CGFloat) {
+        let text = NSAttributedString(string: title, attributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        draw(text, x: x, y: y, width: width, height: Self.sectionHeight)
+    }
+
+    private func draw(_ text: NSAttributedString, x: CGFloat, y: CGFloat, width: CGFloat, height: CGFloat) {
+        let textHeight = ceil(text.size().height)
+        text.draw(in: NSRect(x: x, y: y + floor((height - textHeight) / 2), width: width, height: textHeight))
+    }
+
+    private static func columnWidth(title: String, column: ScheduleColumn) -> CGFloat {
+        let heading = (title as NSString).size(withAttributes: [
+            .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+        ]).width
+        let rowWidth = (column.incoming + column.departed).map { ceil($0.size().width) }.max() ?? 0
+        return min(280, max(210, max(heading, rowWidth) + 8))
     }
 }
 

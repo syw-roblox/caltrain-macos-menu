@@ -38,6 +38,17 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         get { UserDefaults.standard.string(forKey: "selectedStation") ?? "Hillsdale" }
         set { UserDefaults.standard.set(newValue, forKey: "selectedStation") }
     }
+    private var homeStation: String? {
+        get { UserDefaults.standard.string(forKey: "homeStation") }
+        set { UserDefaults.standard.set(newValue, forKey: "homeStation") }
+    }
+    private var officeStation: String? {
+        get { UserDefaults.standard.string(forKey: "officeStation") }
+        set { UserDefaults.standard.set(newValue, forKey: "officeStation") }
+    }
+
+    private let homeSymbol = "house.fill"
+    private let officeSymbol = "building.2.fill"
 
     private let northernTerminals = ["San Francisco", "4th & King"]
     private let southernTerminals = ["San Jose Diridon", "Tamien", "Gilroy", "San Martin", "Morgan Hill", "Capitol"]
@@ -63,7 +74,7 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
 
         stationItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         stationItem.isVisible = true
-        stationItem.button?.title = selectedStation
+        updateStationDisplay()
         buildStationMenu()
 
         // Render immediately so the items show even before any network response.
@@ -84,25 +95,143 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
 
     private func buildStationMenu() {
         let menu = NSMenu()
-        for station in stations {
-            let item = NSMenuItem(title: station, action: #selector(selectStation(_:)), keyEquivalent: "")
-            item.target = self
-            if station == selectedStation {
-                item.state = .on
-            }
-            menu.addItem(item)
+
+        // Reserve icon-column width so trailing markers align to the same right edge.
+        var labels = stations
+        if let home = homeStation { labels.append("Home (\(home))") }
+        if let office = officeStation { labels.append("Office (\(office))") }
+        let maxText = labels.map(textWidth).max() ?? 120
+        let rowWidth = ceil(maxText) + MenuRowView.leftInset + MenuRowView.trailingInset
+
+        if let home = homeStation {
+            menu.addItem(rowItem(text: "Home (\(home))", checked: false, trailing: symbolImage(homeSymbol), width: rowWidth) { [weak self] in
+                self?.switchToStation(home)
+            })
         }
+        if let office = officeStation {
+            menu.addItem(rowItem(text: "Office (\(office))", checked: false, trailing: symbolImage(officeSymbol), width: rowWidth) { [weak self] in
+                self?.switchToStation(office)
+            })
+        }
+        if homeStation != nil || officeStation != nil {
+            menu.addItem(NSMenuItem.separator())
+        }
+
+        for station in stations {
+            let trailing: NSImage?
+            if station == homeStation {
+                trailing = symbolImage(homeSymbol)
+            } else if station == officeStation {
+                trailing = symbolImage(officeSymbol)
+            } else {
+                trailing = nil
+            }
+            menu.addItem(rowItem(text: station, checked: station == selectedStation, trailing: trailing, width: rowWidth) { [weak self] in
+                self?.switchToStation(station)
+            })
+        }
+
+        menu.addItem(NSMenuItem.separator())
+
+        let setHome = NSMenuItem(title: "Set Home", action: nil, keyEquivalent: "")
+        setHome.image = symbolImage(homeSymbol)
+        let setHomeMenu = NSMenu()
+        setHomeMenu.addItem(makeStationPicker(current: homeStation) { [weak self] index in
+            guard let self = self else { return }
+            self.homeStation = self.stations[index]
+            self.stationItem.menu?.cancelTracking()
+            self.updateStationDisplay()
+            self.buildStationMenu()
+        })
+        setHome.submenu = setHomeMenu
+        menu.addItem(setHome)
+
+        let setOffice = NSMenuItem(title: "Set Office", action: nil, keyEquivalent: "")
+        setOffice.image = symbolImage(officeSymbol)
+        let setOfficeMenu = NSMenu()
+        setOfficeMenu.addItem(makeStationPicker(current: officeStation) { [weak self] index in
+            guard let self = self else { return }
+            self.officeStation = self.stations[index]
+            self.stationItem.menu?.cancelTracking()
+            self.updateStationDisplay()
+            self.buildStationMenu()
+        })
+        setOffice.submenu = setOfficeMenu
+        menu.addItem(setOffice)
+
         menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         stationItem.menu = menu
     }
 
-    @objc private func selectStation(_ sender: NSMenuItem) {
-        selectedStation = sender.title
-        stationItem.button?.title = selectedStation
+    private func rowItem(text: String, checked: Bool, trailing: NSImage?, width: CGFloat, onClick: @escaping () -> Void) -> NSMenuItem {
+        let item = NSMenuItem()
+        item.view = MenuRowView(text: text, checked: checked, trailing: trailing, width: width) { [weak self] in
+            self?.stationItem.menu?.cancelTracking()
+            onClick()
+        }
+        return item
+    }
+
+    private func textWidth(_ s: String) -> CGFloat {
+        (s as NSString).size(withAttributes: [.font: NSFont.menuFont(ofSize: 0)]).width
+    }
+
+    private func symbolImage(_ name: String) -> NSImage? {
+        let config = NSImage.SymbolConfiguration(pointSize: 12, weight: .regular)
+        let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        image?.isTemplate = true
+        return image
+    }
+
+    // A single menu item holding a height-capped, scrollable list of every station.
+    // Standard submenus would grow to the full station count; this keeps the picker compact.
+    private func makeStationPicker(current: String?, onSelect: @escaping (Int) -> Void) -> NSMenuItem {
+        let maxVisibleRows = 12
+        let width = ceil(stations.map(textWidth).max() ?? 160) + MenuRowView.leftInset + MenuRowView.trailingInset
+
+        let contentHeight = CGFloat(stations.count) * MenuRowView.rowHeight
+        let visibleHeight = min(contentHeight, CGFloat(maxVisibleRows) * MenuRowView.rowHeight)
+
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: visibleHeight))
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+
+        let docView = FlippedView(frame: NSRect(x: 0, y: 0, width: width, height: contentHeight))
+        for (index, station) in stations.enumerated() {
+            let row = MenuRowView(text: station, checked: station == current, trailing: nil, width: width) {
+                onSelect(index)
+            }
+            row.frame = NSRect(x: 0, y: CGFloat(index) * MenuRowView.rowHeight, width: width, height: MenuRowView.rowHeight)
+            docView.addSubview(row)
+        }
+        scrollView.documentView = docView
+
+        let item = NSMenuItem()
+        item.view = scrollView
+        return item
+    }
+
+    private func switchToStation(_ station: String) {
+        selectedStation = station
+        updateStationDisplay()
         buildStationMenu()
         fetchSchedule()
         fetchActiveTrains()
+    }
+
+    private func updateStationDisplay() {
+        guard let button = stationItem.button else { return }
+        button.title = selectedStation
+        if selectedStation == homeStation {
+            button.image = symbolImage(homeSymbol)
+        } else if selectedStation == officeStation {
+            button.image = symbolImage(officeSymbol)
+        } else {
+            button.image = nil
+        }
+        button.imagePosition = .imageLeading
     }
 
     private func fetchSchedule() {
@@ -272,6 +401,95 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         } else {
             return southernTerminals.contains(where: { lastStation.contains($0) })
         }
+    }
+}
+
+// Top-left origin so station rows lay out top to bottom.
+final class FlippedView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+// Custom menu row: padded checkmark on the left, station text, optional icon on the far right.
+// Native NSMenuItem can only place its image on the left and won't re-tint an attributed-title
+// icon on highlight, so the row is drawn by hand to right-align the icon and tint it on hover.
+final class MenuRowView: NSView {
+    static let rowHeight: CGFloat = 22
+    static let leftPad: CGFloat = 14
+    static let checkColumn: CGFloat = 16
+    static let iconSize: CGFloat = 13
+    static let iconGap: CGFloat = 18
+    static let rightPad: CGFloat = 12
+    static var leftInset: CGFloat { leftPad + checkColumn }
+    static var trailingInset: CGFloat { iconGap + iconSize + rightPad }
+
+    private let text: String
+    private let checked: Bool
+    private let trailing: NSImage?
+    private let onClick: () -> Void
+    private var hovering = false
+    private var tracking: NSTrackingArea?
+
+    init(text: String, checked: Bool, trailing: NSImage?, width: CGFloat, onClick: @escaping () -> Void) {
+        self.text = text
+        self.checked = checked
+        self.trailing = trailing
+        self.onClick = onClick
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: MenuRowView.rowHeight))
+    }
+
+    required init?(coder: NSCoder) { fatalError("not implemented") }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let tracking = tracking { removeTrackingArea(tracking) }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        tracking = area
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; needsDisplay = true }
+    override func mouseExited(with event: NSEvent) { hovering = false; needsDisplay = true }
+    override func mouseUp(with event: NSEvent) { onClick() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let font = NSFont.menuFont(ofSize: 0)
+        let fg: NSColor = hovering ? .selectedMenuItemTextColor : .labelColor
+
+        if hovering {
+            NSColor.selectedContentBackgroundColor.setFill()
+            bounds.fill()
+        }
+
+        let midY = bounds.height / 2
+        let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: fg]
+
+        if checked {
+            let check = "✓" as NSString
+            let size = check.size(withAttributes: attrs)
+            check.draw(at: NSPoint(x: MenuRowView.leftPad, y: midY - size.height / 2), withAttributes: attrs)
+        }
+
+        let title = text as NSString
+        let size = title.size(withAttributes: attrs)
+        title.draw(at: NSPoint(x: MenuRowView.leftInset, y: midY - size.height / 2), withAttributes: attrs)
+
+        if let icon = trailing {
+            let rect = NSRect(x: bounds.width - MenuRowView.rightPad - MenuRowView.iconSize,
+                              y: midY - MenuRowView.iconSize / 2,
+                              width: MenuRowView.iconSize, height: MenuRowView.iconSize)
+            tinted(icon, fg).draw(in: rect)
+        }
+    }
+
+    // Fill the glyph with the row's text color so it matches the label and inverts on hover.
+    private func tinted(_ image: NSImage, _ color: NSColor) -> NSImage {
+        let out = NSImage(size: image.size, flipped: false) { rect in
+            image.draw(in: rect)
+            color.set()
+            rect.fill(using: .sourceAtop)
+            return true
+        }
+        return out
     }
 }
 

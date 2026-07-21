@@ -46,12 +46,13 @@ private struct ScheduleColumn {
     let departed: [ScheduleRow]
 }
 
-class CaltrainMenuBar: NSObject, NSApplicationDelegate {
+class CaltrainMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem!
     private var stationItem: NSStatusItem!
     private var isNorthbound = true
     private var cachedTrains: [Train] = []
     private var activeTrains: [Int: Train] = [:]
+    private var stationForScheduleMenu: [ObjectIdentifier: String] = [:]
     private var timer: Timer?
     private var selectedStation: String {
         get { UserDefaults.standard.string(forKey: "selectedStation") ?? "Hillsdale" }
@@ -120,6 +121,7 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     private func buildStationMenu() {
         let menu = NSMenu()
 
+        stationForScheduleMenu.removeAll(keepingCapacity: true)
         menu.autoenablesItems = false
 
         if let home = homeStation {
@@ -161,12 +163,23 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.state = checked ? .on : .off
         item.isEnabled = true
-        item.submenu = scheduleMenu(for: station)
+        let submenu = NSMenu(title: station)
+        submenu.delegate = self
+        let placeholder = NSMenuItem(title: "Loading Schedule…", action: nil, keyEquivalent: "")
+        placeholder.isEnabled = false
+        submenu.addItem(placeholder)
+        stationForScheduleMenu[ObjectIdentifier(submenu)] = station
+        item.submenu = submenu
         return item
     }
 
-    private func scheduleMenu(for station: String) -> NSMenu {
-        let menu = NSMenu(title: station)
+    func menuWillOpen(_ menu: NSMenu) {
+        guard let station = stationForScheduleMenu[ObjectIdentifier(menu)] else { return }
+        populateScheduleMenu(menu, for: station)
+    }
+
+    private func populateScheduleMenu(_ menu: NSMenu, for station: String) {
+        menu.removeAllItems()
         menu.autoenablesItems = false
 
         let now = Date()
@@ -180,7 +193,6 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         menu.addItem(stationActionItem(title: "Select Station", action: #selector(selectStation(_:)), station: station, image: nil, checked: station == selectedStation))
         menu.addItem(stationActionItem(title: "Set as Home", action: #selector(setHomeStation(_:)), station: station, image: symbolImage(homeSymbol), checked: station == homeStation))
         menu.addItem(stationActionItem(title: "Set as Office", action: #selector(setOfficeStation(_:)), station: station, image: symbolImage(officeSymbol), checked: station == officeStation))
-        return menu
     }
 
     private func stationActionItem(title: String, action: Selector, station: String, image: NSImage?, checked: Bool) -> NSMenuItem {
@@ -257,14 +269,14 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         guard let station = sender.representedObject as? String else { return }
         homeStation = station
         updateStationDisplay()
-        buildStationMenu()
+        rebuildStationMenuAfterTracking()
     }
 
     @objc private func setOfficeStation(_ sender: NSMenuItem) {
         guard let station = sender.representedObject as? String else { return }
         officeStation = station
         updateStationDisplay()
-        buildStationMenu()
+        rebuildStationMenuAfterTracking()
     }
 
     private func symbolImage(_ name: String) -> NSImage? {
@@ -277,9 +289,15 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     private func switchToStation(_ station: String) {
         selectedStation = station
         updateStationDisplay()
-        buildStationMenu()
-        fetchSchedule()
-        fetchActiveTrains()
+        updateDisplay()
+        rebuildStationMenuAfterTracking()
+    }
+
+    private func rebuildStationMenuAfterTracking() {
+        stationItem.menu?.cancelTracking()
+        DispatchQueue.main.async { [weak self] in
+            self?.buildStationMenu()
+        }
     }
 
     private func updateStationDisplay() {
@@ -312,7 +330,6 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
             guard let response = try? JSONDecoder().decode(ScheduleResponse.self, from: data) else { return }
             DispatchQueue.main.async {
                 self.cachedTrains = response.data.trains
-                self.buildStationMenu()
                 self.updateDisplay()
             }
         }.resume()
@@ -330,7 +347,6 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
             }
             DispatchQueue.main.async {
                 self.activeTrains = map
-                self.buildStationMenu()
                 self.updateDisplay()
             }
         }.resume()

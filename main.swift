@@ -105,14 +105,10 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         menu.autoenablesItems = false
 
         if let home = homeStation {
-            let item = stationMenuItem(title: "Home (\(home))", station: home, checked: false)
-            item.image = symbolImage(homeSymbol)
-            menu.addItem(item)
+            menu.addItem(quickStationItem(title: "Home (\(home))", station: home, image: symbolImage(homeSymbol)))
         }
         if let office = officeStation {
-            let item = stationMenuItem(title: "Office (\(office))", station: office, checked: false)
-            item.image = symbolImage(officeSymbol)
-            menu.addItem(item)
+            menu.addItem(quickStationItem(title: "Office (\(office))", station: office, image: symbolImage(officeSymbol)))
         }
         if homeStation != nil || officeStation != nil {
             menu.addItem(NSMenuItem.separator())
@@ -129,36 +125,18 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         }
 
         menu.addItem(NSMenuItem.separator())
-
-        let setHome = NSMenuItem(title: "Set Home", action: nil, keyEquivalent: "")
-        setHome.image = symbolImage(homeSymbol)
-        let setHomeMenu = NSMenu()
-        setHomeMenu.addItem(makeStationPicker(current: homeStation) { [weak self] index in
-            guard let self = self else { return }
-            self.homeStation = self.stations[index]
-            self.stationItem.menu?.cancelTracking()
-            self.updateStationDisplay()
-            self.buildStationMenu()
-        })
-        setHome.submenu = setHomeMenu
-        menu.addItem(setHome)
-
-        let setOffice = NSMenuItem(title: "Set Office", action: nil, keyEquivalent: "")
-        setOffice.image = symbolImage(officeSymbol)
-        let setOfficeMenu = NSMenu()
-        setOfficeMenu.addItem(makeStationPicker(current: officeStation) { [weak self] index in
-            guard let self = self else { return }
-            self.officeStation = self.stations[index]
-            self.stationItem.menu?.cancelTracking()
-            self.updateStationDisplay()
-            self.buildStationMenu()
-        })
-        setOffice.submenu = setOfficeMenu
-        menu.addItem(setOffice)
-
-        menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         stationItem.menu = menu
+    }
+
+    private func quickStationItem(title: String, station: String, image: NSImage?) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(selectStation(_:)), keyEquivalent: "")
+        item.target = self
+        item.representedObject = station
+        item.image = image
+        item.state = station == selectedStation ? .on : .off
+        item.isEnabled = true
+        return item
     }
 
     private func stationMenuItem(title: String, station: String, checked: Bool) -> NSMenuItem {
@@ -173,14 +151,6 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         let menu = NSMenu(title: station)
         menu.autoenablesItems = false
 
-        let selectItem = NSMenuItem(title: "Use This Station", action: #selector(selectStation(_:)), keyEquivalent: "")
-        selectItem.target = self
-        selectItem.representedObject = station
-        selectItem.state = station == selectedStation ? .on : .off
-        selectItem.isEnabled = true
-        menu.addItem(selectItem)
-        menu.addItem(NSMenuItem.separator())
-
         let departures = stationDepartures(for: station, now: Date())
         let incoming = departures.filter { $0.departureDate >= Date() }.prefix(8)
         let departed = departures.filter { $0.departureDate < Date() }.reversed().prefix(5)
@@ -188,7 +158,21 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         addScheduleSection(title: "Incoming", departures: Array(incoming), to: menu)
         menu.addItem(NSMenuItem.separator())
         addScheduleSection(title: "Departed", departures: Array(departed), to: menu)
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(stationActionItem(title: "Use This Station", action: #selector(selectStation(_:)), station: station, image: nil, checked: station == selectedStation))
+        menu.addItem(stationActionItem(title: "Set as Home", action: #selector(setHomeStation(_:)), station: station, image: symbolImage(homeSymbol), checked: station == homeStation))
+        menu.addItem(stationActionItem(title: "Set as Office", action: #selector(setOfficeStation(_:)), station: station, image: symbolImage(officeSymbol), checked: station == officeStation))
         return menu
+    }
+
+    private func stationActionItem(title: String, action: Selector, station: String, image: NSImage?, checked: Bool) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+        item.target = self
+        item.representedObject = station
+        item.image = image
+        item.state = checked ? .on : .off
+        item.isEnabled = true
+        return item
     }
 
     private func addScheduleSection(title: String, departures: [StationDeparture], to menu: NSMenu) {
@@ -256,6 +240,20 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     @objc private func selectStation(_ sender: NSMenuItem) {
         guard let station = sender.representedObject as? String else { return }
         switchToStation(station)
+    }
+
+    @objc private func setHomeStation(_ sender: NSMenuItem) {
+        guard let station = sender.representedObject as? String else { return }
+        homeStation = station
+        updateStationDisplay()
+        buildStationMenu()
+    }
+
+    @objc private func setOfficeStation(_ sender: NSMenuItem) {
+        guard let station = sender.representedObject as? String else { return }
+        officeStation = station
+        updateStationDisplay()
+        buildStationMenu()
     }
 
     private func textWidth(_ s: String) -> CGFloat {

@@ -207,7 +207,7 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func scheduleColumn(from departures: [StationDeparture], now: Date) -> ScheduleColumn {
         let incoming = departures.filter { $0.departureDate >= now }.map(scheduleRow)
-        let departed = departures.filter { $0.departureDate < now }.suffix(1).map(scheduleRow)
+        let departed = departures.filter { $0.departureDate < now }.suffix(3).map(scheduleRow)
         return ScheduleColumn(
             incoming: incoming,
             departed: departed

@@ -19,7 +19,8 @@ struct Stop: Codable {
     let station: String
     let scheduledDepartureTime: String
     let minutesLate: Int?
-    let estimatedDepartureDate: String
+    // Present only on the live "active trains" endpoint; absent on the schedule.
+    let estimatedDepartureDate: String?
 }
 
 struct ActiveTrainsResponse: Codable {
@@ -159,8 +160,15 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
                 effectiveStop = stop
             }
 
-            let dateStr = effectiveStop.estimatedDepartureDate
-            guard let depDate = formatter.date(from: dateStr) ?? fallbackFormatter.date(from: dateStr) else { continue }
+            let depDate: Date
+            if let dateStr = effectiveStop.estimatedDepartureDate,
+               let d = formatter.date(from: dateStr) ?? fallbackFormatter.date(from: dateStr) {
+                depDate = d
+            } else if let d = scheduledDate(effectiveStop.scheduledDepartureTime, on: now) {
+                depDate = d
+            } else {
+                continue
+            }
             guard depDate > now else { continue }
 
             if nextDeparture == nil || depDate < nextDeparture! {
@@ -242,6 +250,17 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         }
         image.isTemplate = false
         return image
+    }
+
+    // Parse a clock time like "4:37 AM" into a Date on the given day, local time.
+    private func scheduledDate(_ time: String, on day: Date) -> Date? {
+        let cal = Calendar.current
+        let timeFormatter = DateFormatter()
+        timeFormatter.dateFormat = "h:mm a"
+        timeFormatter.locale = Locale(identifier: "en_US_POSIX")
+        guard let parsed = timeFormatter.date(from: time) else { return nil }
+        let t = cal.dateComponents([.hour, .minute], from: parsed)
+        return cal.date(bySettingHour: t.hour ?? 0, minute: t.minute ?? 0, second: 0, of: day)
     }
 
     private func isTrainInDirection(_ train: Train) -> Bool {

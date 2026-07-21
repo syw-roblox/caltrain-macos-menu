@@ -27,6 +27,11 @@ fi
 
 echo "Installing to $INSTALL_DIR..."
 mkdir -p "$INSTALL_DIR"
+
+# Stop the running instance before replacing it so the live process is the new build.
+pkill -f caltrain-menubar 2>/dev/null || true
+sleep 1
+
 cp caltrain-menubar "$INSTALL_DIR/"
 
 read -p "Start on login? [y/N] " -n 1 -r

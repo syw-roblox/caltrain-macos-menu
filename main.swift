@@ -33,9 +33,17 @@ private struct StationDeparture {
     let isNorthbound: Bool
 }
 
+private struct ScheduleRow {
+    let arrow: String
+    let trainNumber: String
+    let time: String
+    let trainColor: NSColor?
+    let delay: String?
+}
+
 private struct ScheduleColumn {
-    let incoming: [NSAttributedString]
-    let departed: [NSAttributedString]
+    let incoming: [ScheduleRow]
+    let departed: [ScheduleRow]
 }
 
 class CaltrainMenuBar: NSObject, NSApplicationDelegate {
@@ -60,6 +68,11 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
 
     private let homeSymbol = "house.fill"
     private let officeSymbol = "building.2.fill"
+    private let scheduleTimeFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "h:mm a"
+        return formatter
+    }()
 
     private let northernTerminals = ["San Francisco", "4th & King"]
     private let southernTerminals = ["San Jose Diridon", "Tamien", "Gilroy", "San Martin", "Morgan Hill", "Capitol"]
@@ -161,10 +174,10 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         let northbound = scheduleColumn(from: departures.filter(\.isNorthbound), now: now)
         let southbound = scheduleColumn(from: departures.filter { !$0.isNorthbound }, now: now)
         let scheduleItem = NSMenuItem()
-        scheduleItem.view = ScheduleColumnsView(northbound: northbound, southbound: southbound)
+        scheduleItem.view = scheduleView(northbound: northbound, southbound: southbound)
         menu.addItem(scheduleItem)
         menu.addItem(NSMenuItem.separator())
-        menu.addItem(stationActionItem(title: "Use This Station", action: #selector(selectStation(_:)), station: station, image: nil, checked: station == selectedStation))
+        menu.addItem(stationActionItem(title: "Select Station", action: #selector(selectStation(_:)), station: station, image: nil, checked: station == selectedStation))
         menu.addItem(stationActionItem(title: "Set as Home", action: #selector(setHomeStation(_:)), station: station, image: symbolImage(homeSymbol), checked: station == homeStation))
         menu.addItem(stationActionItem(title: "Set as Office", action: #selector(setOfficeStation(_:)), station: station, image: symbolImage(officeSymbol), checked: station == officeStation))
         return menu
@@ -181,43 +194,40 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
     }
 
     private func scheduleColumn(from departures: [StationDeparture], now: Date) -> ScheduleColumn {
-        let incoming = departures.filter { $0.departureDate >= now }.prefix(6).map(scheduleTitle)
-        let departed = departures.filter { $0.departureDate < now }.reversed().prefix(4).map(scheduleTitle)
+        let incoming = departures.filter { $0.departureDate >= now }.map(scheduleRow)
+        let departed = departures.filter { $0.departureDate < now }.suffix(1).map(scheduleRow)
         return ScheduleColumn(
-            incoming: incoming.isEmpty ? [emptyScheduleTitle()] : incoming,
-            departed: departed.isEmpty ? [emptyScheduleTitle()] : departed
+            incoming: incoming,
+            departed: departed
         )
     }
 
-    private func scheduleTitle(for departure: StationDeparture) -> NSAttributedString {
-        let timeFormatter = DateFormatter()
-        timeFormatter.dateFormat = "h:mm a"
-        let type = displayName(forTrainType: departure.train.type)
+    private func scheduleRow(for departure: StationDeparture) -> ScheduleRow {
         let delay = max(0, Int(departure.departureDate.timeIntervalSince(departure.scheduledDate) / 60.0))
-        let delayText = delay > 0 ? "  +\(delay) min" : ""
-        let title = "\(timeFormatter.string(from: departure.departureDate))  \(departure.train.number)  \(type)\(delayText)"
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineBreakMode = .byTruncatingTail
-        let attributed = NSMutableAttributedString(string: title, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular),
-            .foregroundColor: NSColor.labelColor,
-            .paragraphStyle: paragraph,
-        ])
-
-        if let color = color(forTrainType: departure.train.type), let range = title.range(of: type) {
-            attributed.addAttributes([
-                .foregroundColor: color,
-                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
-            ], range: NSRange(range, in: title))
-        }
-        return attributed
+        return ScheduleRow(
+            arrow: departure.isNorthbound ? "↑" : "↓",
+            trainNumber: String(departure.train.number),
+            time: scheduleTimeFormatter.string(from: departure.departureDate),
+            trainColor: color(forTrainType: departure.train.type),
+            delay: delay > 0 ? "+\(delay) min" : nil
+        )
     }
 
-    private func emptyScheduleTitle() -> NSAttributedString {
-        NSAttributedString(string: "No scheduled trains", attributes: [
-            .font: NSFont.menuFont(ofSize: 0),
-            .foregroundColor: NSColor.secondaryLabelColor,
-        ])
+    private func scheduleView(northbound: ScheduleColumn, southbound: ScheduleColumn) -> NSView {
+        let content = ScheduleColumnsView(northbound: northbound, southbound: southbound)
+        let availableHeight = (NSScreen.main?.visibleFrame.height ?? 800) - 180
+        let maximumHeight = max(240, min(520, availableHeight))
+        guard content.frame.height > maximumHeight else { return content }
+
+        let scrollerWidth = NSScroller.scrollerWidth(for: NSControl.ControlSize.mini, scrollerStyle: NSScroller.Style.legacy)
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: content.frame.width + scrollerWidth, height: maximumHeight))
+        scrollView.scrollerStyle = NSScroller.Style.legacy
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = false
+        scrollView.drawsBackground = false
+        scrollView.verticalScroller?.controlSize = NSControl.ControlSize.mini
+        scrollView.documentView = content
+        return scrollView
     }
 
     private func stationDepartures(for station: String, now: Date) -> [StationDeparture] {
@@ -472,10 +482,6 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         return normalized(first) == normalized(second)
     }
 
-    private func displayName(forTrainType type: String) -> String {
-        type.lowercased().contains("bullet") ? "Baby Bullet" : type
-    }
-
     private func color(forTrainType type: String) -> NSColor? {
         let normalized = type.lowercased()
         if normalized.contains("bullet") {
@@ -500,6 +506,11 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
 }
 
 private final class ScheduleColumnsView: NSView {
+    private struct ColumnMetrics {
+        let width: CGFloat
+        let numberWidth: CGFloat
+    }
+
     private static let horizontalPadding: CGFloat = 14
     private static let verticalPadding: CGFloat = 8
     private static let columnGap: CGFloat = 18
@@ -507,23 +518,28 @@ private final class ScheduleColumnsView: NSView {
     private static let sectionHeight: CGFloat = 20
     private static let rowHeight: CGFloat = 20
     private static let sectionGap: CGFloat = 6
+    private static let elementGap: CGFloat = 8
+    private static let numberHorizontalPadding: CGFloat = 5
+    private static let numberVerticalPadding: CGFloat = 1
+    private static let rowFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+    private static let numberFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .semibold)
 
     private let northbound: ScheduleColumn
     private let southbound: ScheduleColumn
-    private let northboundWidth: CGFloat
-    private let southboundWidth: CGFloat
+    private let northboundMetrics: ColumnMetrics
+    private let southboundMetrics: ColumnMetrics
 
     override var isFlipped: Bool { true }
 
     init(northbound: ScheduleColumn, southbound: ScheduleColumn) {
         self.northbound = northbound
         self.southbound = southbound
-        northboundWidth = ScheduleColumnsView.columnWidth(title: "Northbound ↑", column: northbound)
-        southboundWidth = ScheduleColumnsView.columnWidth(title: "Southbound ↓", column: southbound)
+        northboundMetrics = ScheduleColumnsView.metrics(title: "Northbound ↑", column: northbound)
+        southboundMetrics = ScheduleColumnsView.metrics(title: "Southbound ↓", column: southbound)
 
-        let incomingCount = max(northbound.incoming.count, southbound.incoming.count)
-        let departedCount = max(northbound.departed.count, southbound.departed.count)
-        let width = ScheduleColumnsView.horizontalPadding * 2 + northboundWidth + ScheduleColumnsView.columnGap + southboundWidth
+        let incomingCount = max(1, max(northbound.incoming.count, southbound.incoming.count))
+        let departedCount = max(1, max(northbound.departed.count, southbound.departed.count))
+        let width = ScheduleColumnsView.horizontalPadding * 2 + northboundMetrics.width + ScheduleColumnsView.columnGap + southboundMetrics.width
         let height = ScheduleColumnsView.verticalPadding * 2
             + ScheduleColumnsView.headerHeight
             + ScheduleColumnsView.sectionHeight * 2
@@ -536,25 +552,25 @@ private final class ScheduleColumnsView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let leftX = Self.horizontalPadding
-        let rightX = leftX + northboundWidth + Self.columnGap
+        let rightX = leftX + northboundMetrics.width + Self.columnGap
         var y = Self.verticalPadding
 
-        drawHeading("Northbound ↑", x: leftX, y: y, width: northboundWidth)
-        drawHeading("Southbound ↓", x: rightX, y: y, width: southboundWidth)
+        drawHeading("Northbound ↑", x: leftX, y: y, width: northboundMetrics.width)
+        drawHeading("Southbound ↓", x: rightX, y: y, width: southboundMetrics.width)
         y += Self.headerHeight
 
-        drawSection("Incoming", x: leftX, y: y, width: northboundWidth)
-        drawSection("Incoming", x: rightX, y: y, width: southboundWidth)
+        drawSection("Incoming", x: leftX, y: y, width: northboundMetrics.width)
+        drawSection("Incoming", x: rightX, y: y, width: southboundMetrics.width)
         y += Self.sectionHeight
         y = drawRows(northbound.incoming, southbound.incoming, y: y, leftX: leftX, rightX: rightX)
         y += Self.sectionGap
 
-        drawSection("Departed", x: leftX, y: y, width: northboundWidth)
-        drawSection("Departed", x: rightX, y: y, width: southboundWidth)
+        drawSection("Departed", x: leftX, y: y, width: northboundMetrics.width)
+        drawSection("Departed", x: rightX, y: y, width: southboundMetrics.width)
         y += Self.sectionHeight
         _ = drawRows(northbound.departed, southbound.departed, y: y, leftX: leftX, rightX: rightX)
 
-        let dividerX = leftX + northboundWidth + Self.columnGap / 2
+        let dividerX = leftX + northboundMetrics.width + Self.columnGap / 2
         NSColor.separatorColor.setStroke()
         let divider = NSBezierPath()
         divider.move(to: NSPoint(x: dividerX, y: Self.verticalPadding))
@@ -563,17 +579,76 @@ private final class ScheduleColumnsView: NSView {
         divider.stroke()
     }
 
-    private func drawRows(_ left: [NSAttributedString], _ right: [NSAttributedString], y: CGFloat, leftX: CGFloat, rightX: CGFloat) -> CGFloat {
-        let count = max(left.count, right.count)
+    private func drawRows(_ left: [ScheduleRow], _ right: [ScheduleRow], y: CGFloat, leftX: CGFloat, rightX: CGFloat) -> CGFloat {
+        let count = max(1, max(left.count, right.count))
         for index in 0..<count {
             if index < left.count {
-                draw(left[index], x: leftX, y: y + CGFloat(index) * Self.rowHeight, width: northboundWidth, height: Self.rowHeight)
+                drawRow(left[index], x: leftX, y: y + CGFloat(index) * Self.rowHeight, metrics: northboundMetrics)
+            } else if left.isEmpty && index == 0 {
+                drawEmpty(x: leftX, y: y, width: northboundMetrics.width)
             }
             if index < right.count {
-                draw(right[index], x: rightX, y: y + CGFloat(index) * Self.rowHeight, width: southboundWidth, height: Self.rowHeight)
+                drawRow(right[index], x: rightX, y: y + CGFloat(index) * Self.rowHeight, metrics: southboundMetrics)
+            } else if right.isEmpty && index == 0 {
+                drawEmpty(x: rightX, y: y, width: southboundMetrics.width)
             }
         }
         return y + CGFloat(count) * Self.rowHeight
+    }
+
+    private func drawRow(_ row: ScheduleRow, x: CGFloat, y: CGFloat, metrics: ColumnMetrics) {
+        var currentX = x
+        let arrow = NSAttributedString(string: row.arrow, attributes: [
+            .font: Self.rowFont,
+            .foregroundColor: NSColor.labelColor,
+        ])
+        draw(arrow, x: currentX, y: y, width: ceil(arrow.size().width), height: Self.rowHeight)
+        currentX += ceil(arrow.size().width) + Self.elementGap
+
+        let numberColor = row.trainColor == nil ? NSColor.labelColor : NSColor.white
+        let number = NSAttributedString(string: row.trainNumber, attributes: [
+            .font: Self.numberFont,
+            .foregroundColor: numberColor,
+        ])
+        let numberSize = number.size()
+        if let color = row.trainColor {
+            let pill = NSRect(
+                x: currentX,
+                y: y + floor((Self.rowHeight - numberSize.height - Self.numberVerticalPadding * 2) / 2),
+                width: ceil(numberSize.width) + Self.numberHorizontalPadding * 2,
+                height: ceil(numberSize.height) + Self.numberVerticalPadding * 2
+            )
+            color.setFill()
+            NSBezierPath(roundedRect: pill, xRadius: 4, yRadius: 4).fill()
+            draw(number, x: pill.minX + Self.numberHorizontalPadding, y: y, width: numberSize.width, height: Self.rowHeight)
+        } else {
+            draw(number, x: currentX + Self.numberHorizontalPadding, y: y, width: numberSize.width, height: Self.rowHeight)
+        }
+        currentX += metrics.numberWidth + Self.elementGap
+
+        let time = NSAttributedString(string: row.time, attributes: [
+            .font: Self.rowFont,
+            .foregroundColor: NSColor.labelColor,
+        ])
+        draw(time, x: currentX, y: y, width: ceil(time.size().width), height: Self.rowHeight)
+        currentX += ceil(time.size().width)
+
+        if let delay = row.delay {
+            let delayText = NSAttributedString(string: delay, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
+                .foregroundColor: NSColor.systemRed,
+            ])
+            let remainingWidth = max(0, metrics.width - (currentX - x) - Self.elementGap)
+            draw(delayText, x: currentX + Self.elementGap, y: y, width: remainingWidth, height: Self.rowHeight)
+        }
+    }
+
+    private func drawEmpty(x: CGFloat, y: CGFloat, width: CGFloat) {
+        let text = NSAttributedString(string: "No scheduled trains", attributes: [
+            .font: NSFont.menuFont(ofSize: 0),
+            .foregroundColor: NSColor.secondaryLabelColor,
+        ])
+        draw(text, x: x, y: y, width: width, height: Self.rowHeight)
     }
 
     private func drawHeading(_ title: String, x: CGFloat, y: CGFloat, width: CGFloat) {
@@ -597,12 +672,23 @@ private final class ScheduleColumnsView: NSView {
         text.draw(in: NSRect(x: x, y: y + floor((height - textHeight) / 2), width: width, height: textHeight))
     }
 
-    private static func columnWidth(title: String, column: ScheduleColumn) -> CGFloat {
+    private static func metrics(title: String, column: ScheduleColumn) -> ColumnMetrics {
         let heading = (title as NSString).size(withAttributes: [
             .font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold),
         ]).width
-        let rowWidth = (column.incoming + column.departed).map { ceil($0.size().width) }.max() ?? 0
-        return min(280, max(210, max(heading, rowWidth) + 8))
+        let rows = column.incoming + column.departed
+        let numberWidth = max(38, rows.map {
+            ceil(($0.trainNumber as NSString).size(withAttributes: [.font: numberFont]).width) + numberHorizontalPadding * 2
+        }.max() ?? 0)
+        let rowWidth = rows.map { row in
+            let arrowWidth = ceil((row.arrow as NSString).size(withAttributes: [.font: rowFont]).width)
+            let timeWidth = ceil((row.time as NSString).size(withAttributes: [.font: rowFont]).width)
+            let delayWidth = row.delay.map {
+                elementGap + ceil(($0 as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: NSFont.systemFontSize, weight: .semibold)]).width)
+            } ?? 0
+            return arrowWidth + elementGap + numberWidth + elementGap + timeWidth + delayWidth
+        }.max() ?? 0
+        return ColumnMetrics(width: min(260, max(190, max(heading, rowWidth) + 4)), numberWidth: numberWidth)
     }
 }
 

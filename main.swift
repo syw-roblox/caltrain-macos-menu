@@ -19,7 +19,6 @@ struct Stop: Codable {
     let station: String
     let scheduledDepartureTime: String
     let minutesLate: Int?
-    // Present only on the live "active trains" endpoint; absent on the schedule.
     let estimatedDepartureDate: String?
 }
 
@@ -488,7 +487,11 @@ class CaltrainMenuBar: NSObject, NSApplicationDelegate {
         timeFormatter.locale = Locale(identifier: "en_US_POSIX")
         guard let parsed = timeFormatter.date(from: time) else { return nil }
         let t = cal.dateComponents([.hour, .minute], from: parsed)
-        return cal.date(bySettingHour: t.hour ?? 0, minute: t.minute ?? 0, second: 0, of: day)
+        guard let date = cal.date(bySettingHour: t.hour ?? 0, minute: t.minute ?? 0, second: 0, of: day) else { return nil }
+        if (t.hour ?? 0) < 3 {
+            return cal.date(byAdding: .day, value: 1, to: date)
+        }
+        return date
     }
 
     private func estimatedDate(from stop: Stop) -> Date? {
